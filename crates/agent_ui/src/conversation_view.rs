@@ -4171,11 +4171,14 @@ impl Render for ConversationView {
 
 fn render_agent_markdown(
     markdown: Entity<Markdown>,
-    style: MarkdownStyle,
+    mut style: MarkdownStyle,
     workspace: &WeakEntity<Workspace>,
     code_span_resolver: &AgentCodeSpanResolver,
     cx: &App,
 ) -> MarkdownElement {
+    if AgentSettings::get_global(cx).soft_wrap_code_blocks {
+        style.code_block_overflow_x_scroll = false;
+    }
     let workspace = workspace.clone();
     let worktree_roots = code_span_resolver.worktree_roots(cx);
     let resolver = code_span_resolver.clone();

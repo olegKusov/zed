@@ -9475,6 +9475,25 @@ fn ai_page(cx: &App) -> SettingsPage {
                 files: USER,
             }),
             SettingsPageItem::SettingItem(SettingItem {
+                title: "Soft Wrap Code Blocks",
+                description: "Wrap long lines in agent panel code blocks by default. You can still toggle wrapping for each block.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("agent.soft_wrap_code_blocks"),
+                    pick: |settings_content| {
+                        settings_content.agent.as_ref()?.soft_wrap_code_blocks.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .agent
+                            .get_or_insert_default()
+                            .soft_wrap_code_blocks = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
                 title: "Expand Edit Card",
                 description: "Whether to have edit cards in the agent panel expanded, showing a Preview of the diff.",
                 field: Box::new(SettingField {

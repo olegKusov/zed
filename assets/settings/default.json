@@ -1395,6 +1395,7 @@
     //
     // Default: true
     "prevent_idle_sleep": true,
+    "soft_wrap_code_blocks": false,
     // Whether to have edit cards in the agent panel expanded, showing a preview of the full diff.
     //
     // Default: true

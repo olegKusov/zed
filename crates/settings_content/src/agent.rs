@@ -345,6 +345,8 @@ pub struct AgentSettingsContent {
     ///
     /// Default: true
     pub enable_feedback: Option<bool>,
+    #[schemars(description = "Whether to wrap long lines in agent panel code blocks by default.")]
+    pub soft_wrap_code_blocks: Option<bool>,
     /// Whether to have edit cards in the agent panel expanded, showing a preview of the full diff.
     ///
     /// Default: true

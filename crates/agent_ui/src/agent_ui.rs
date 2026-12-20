@@ -1175,6 +1175,7 @@ mod tests {
                 threshold: agent_settings::AutoCompactThreshold::DEFAULT,
             },
             enable_feedback: false,
+            soft_wrap_code_blocks: false,
             expand_edit_card: true,
             expand_terminal_card: true,
             terminal_init_command: None,

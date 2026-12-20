@@ -523,7 +523,7 @@ pub struct Markdown {
     /// reparse, so a single map keeps that bookkeeping in one place.
     mermaid_views: HashMap<usize, MermaidViewState>,
     copied_code_blocks: HashSet<ElementId>,
-    wrapped_code_blocks: HashSet<usize>,
+    code_block_wrap_overrides: HashMap<usize, bool>,
     code_block_scroll_handles: BTreeMap<usize, ScrollHandle>,
     context_menu_link: Option<SharedString>,
     context_menu_selected_text: Option<SharedString>,
@@ -739,7 +739,7 @@ impl Markdown {
             _mermaid_theme_subscription: theme_subscription,
             mermaid_views: HashMap::default(),
             copied_code_blocks: HashSet::default(),
-            wrapped_code_blocks: HashSet::default(),
+            code_block_wrap_overrides: HashMap::default(),
             code_block_scroll_handles: BTreeMap::default(),
             context_menu_link: None,
             context_menu_selected_text: None,
@@ -764,18 +764,19 @@ impl Markdown {
         )
     }
 
-    fn is_code_block_wrapped(&self, id: usize) -> bool {
-        self.wrapped_code_blocks.contains(&id)
+    fn is_code_block_wrapped(&self, id: usize, wrap_by_default: bool) -> bool {
+        self.code_block_wrap_overrides
+            .get(&id)
+            .copied()
+            .unwrap_or(wrap_by_default)
     }
 
-    fn toggle_code_block_wrap(&mut self, id: usize) {
-        if !self.wrapped_code_blocks.remove(&id) {
-            self.wrapped_code_blocks.insert(id);
-        }
-    }
-
-    fn code_block_scroll_handle(&mut self, id: usize) -> Option<ScrollHandle> {
-        (!self.is_code_block_wrapped(id)).then(|| {
+    fn code_block_scroll_handle(
+        &mut self,
+        id: usize,
+        wrap_by_default: bool,
+    ) -> Option<ScrollHandle> {
+        (!self.is_code_block_wrapped(id, wrap_by_default)).then(|| {
             self.code_block_scroll_handles
                 .entry(id)
                 .or_insert_with(ScrollHandle::new)
@@ -947,10 +948,6 @@ impl Markdown {
         let zoom = self.mermaid_zoom_level(source_offset);
         self.mermaid_state.rerasterize_diagram(&contents, zoom, cx);
         cx.notify();
-    }
-
-    fn clear_code_block_scroll_handles(&mut self) {
-        self.code_block_scroll_handles.clear();
     }
 
     fn autoscroll_code_block(&self, source_index: usize, cursor_position: Point<Pixels>) {
@@ -2842,7 +2839,8 @@ impl Element for MarkdownElement {
         } else {
             0
         };
-        let mut code_block_ids = HashSet::default();
+        let wrap_by_default = !self.style.code_block_overflow_x_scroll;
+        let mut scrollable_code_blocks = HashSet::default();
         let mut current_code_block_text = None;
 
         let mut current_img_block_range: Option<Range<usize>> = None;
@@ -3036,15 +3034,11 @@ impl Element for MarkdownElement {
                             let language = parsed_markdown.code_block_language(kind);
 
                             let is_indented = matches!(kind, CodeBlockKind::Indented);
-                            let scroll_handle = if self.style.code_block_overflow_x_scroll {
-                                self.markdown.update(cx, |markdown, _| {
-                                    markdown.code_block_scroll_handle(range.start)
-                                })
-                            } else {
-                                None
-                            };
+                            let scroll_handle = self.markdown.update(cx, |markdown, _| {
+                                markdown.code_block_scroll_handle(range.start, wrap_by_default)
+                            });
                             if scroll_handle.is_some() {
-                                code_block_ids.insert(range.start);
+                                scrollable_code_blocks.insert(range.start);
                             }
 
                             match (&self.code_block_renderer, is_indented) {
@@ -3429,14 +3423,9 @@ impl Element for MarkdownElement {
                                     .when(
                                         wrap_button_visibility != WrapButtonVisibility::Hidden,
                                         |this| {
-                                            let is_wrapped = self
-                                                .markdown
-                                                .read(cx)
-                                                .is_code_block_wrapped(range.start);
-
                                             this.child(render_wrap_code_block_button(
                                                 range.start,
-                                                is_wrapped,
+                                                !scrollable_code_blocks.contains(&range.start),
                                                 self.markdown.clone(),
                                             ))
                                         },
@@ -3610,15 +3599,9 @@ impl Element for MarkdownElement {
                 }
             }
         }
-        if self.style.code_block_overflow_x_scroll {
-            let code_block_ids = code_block_ids;
-            self.markdown.update(cx, move |markdown, _| {
-                markdown.retain_code_block_scroll_handles(&code_block_ids);
-            });
-        } else {
-            self.markdown
-                .update(cx, |markdown, _| markdown.clear_code_block_scroll_handles());
-        }
+        self.markdown.update(cx, |markdown, _| {
+            markdown.retain_code_block_scroll_handles(&scrollable_code_blocks);
+        });
         let mut rendered_markdown = builder.build();
         #[cfg(test)]
         if let Some(on_render) = self.on_render.as_ref() {
@@ -3835,7 +3818,7 @@ fn render_wrap_code_block_button(
         .tooltip(Tooltip::text(tooltip))
         .on_click(move |_event, _window, cx| {
             markdown.update(cx, |markdown, cx| {
-                markdown.toggle_code_block_wrap(id);
+                markdown.code_block_wrap_overrides.insert(id, !is_wrapped);
                 cx.notify();
             });
         })
@@ -6022,19 +6005,57 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_wrapped_code_block_has_no_scroll_handle(cx: &mut TestAppContext) {
-        let markdown =
-            cx.new(|cx| Markdown::new("```rust\nlet value = 1;\n```".into(), None, None, cx));
+    fn test_code_block_wrap_button_overrides_both_defaults(cx: &mut TestAppContext) {
+        struct WrapButtonTestView {
+            markdown: Entity<Markdown>,
+            scroll_by_default: bool,
+        }
 
-        markdown.update(cx, |markdown, _| {
-            assert!(markdown.code_block_scroll_handle(0).is_some());
+        impl Render for WrapButtonTestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let style = MarkdownStyle {
+                    code_block_overflow_x_scroll: self.scroll_by_default,
+                    ..MarkdownStyle::default()
+                };
+                div().size_full().child(
+                    MarkdownElement::new(self.markdown.clone(), style).code_block_renderer(
+                        CodeBlockRenderer::Default {
+                            copy_button_visibility: CopyButtonVisibility::Hidden,
+                            wrap_button_visibility: WrapButtonVisibility::AlwaysVisible,
+                            border: false,
+                        },
+                    ),
+                )
+            }
+        }
 
-            markdown.toggle_code_block_wrap(0);
-            assert!(markdown.code_block_scroll_handle(0).is_none());
-
-            markdown.toggle_code_block_wrap(0);
-            assert!(markdown.code_block_scroll_handle(0).is_some());
-        });
+        ensure_theme_initialized(cx);
+        for scroll_by_default in [false, true] {
+            let markdown =
+                cx.new(|cx| Markdown::new("```rust\nlet value = 1;\n```".into(), None, None, cx));
+            let (_, window) = cx.add_window_view(|_, _| WrapButtonTestView {
+                markdown: markdown.clone(),
+                scroll_by_default,
+            });
+            let has_scroll_handle =
+                |markdown: &Markdown, _: &App| markdown.code_block_scroll_handles.contains_key(&0);
+            for scroll in [scroll_by_default, !scroll_by_default] {
+                window.run_until_parked();
+                assert_eq!(markdown.read_with(window, has_scroll_handle), scroll);
+                let icon = if scroll {
+                    "ICON-TextWrap"
+                } else {
+                    "ICON-TextUnwrap"
+                };
+                let button = window.debug_bounds(icon).expect("wrap toggle");
+                window.simulate_click(button.center(), Modifiers::default());
+            }
+            window.run_until_parked();
+            assert_eq!(
+                markdown.read_with(window, has_scroll_handle),
+                scroll_by_default
+            );
+        }
     }
 
     #[gpui::test]

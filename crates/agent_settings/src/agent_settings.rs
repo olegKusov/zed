@@ -241,6 +241,7 @@ pub struct AgentSettings {
     pub model_parameters: Vec<LanguageModelParameters>,
     pub auto_compact: AutoCompactSettings,
     pub enable_feedback: bool,
+    pub soft_wrap_code_blocks: bool,
     pub expand_edit_card: bool,
     pub expand_terminal_card: bool,
     pub terminal_init_command: Option<String>,
@@ -825,6 +826,7 @@ impl Settings for AgentSettings {
                 }
             },
             enable_feedback: agent.enable_feedback.unwrap(),
+            soft_wrap_code_blocks: agent.soft_wrap_code_blocks.unwrap_or_default(),
             expand_edit_card: agent.expand_edit_card.unwrap(),
             expand_terminal_card: agent.expand_terminal_card.unwrap(),
             terminal_init_command: agent
