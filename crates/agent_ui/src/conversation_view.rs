@@ -2993,7 +2993,7 @@ impl ConversationView {
                             this.children(description.map(|desc| {
                                 self.render_markdown(
                                     desc.clone(),
-                                    MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
+                                    agent_markdown_style(window, cx),
                                     cx,
                                 )
                             }))
@@ -4169,16 +4169,20 @@ impl Render for ConversationView {
     }
 }
 
+fn agent_markdown_style(window: &Window, cx: &App) -> MarkdownStyle {
+    MarkdownStyle {
+        code_block_overflow_x_scroll: !AgentSettings::get_global(cx).soft_wrap_code_blocks,
+        ..MarkdownStyle::themed(MarkdownFont::Agent, window, cx)
+    }
+}
+
 fn render_agent_markdown(
     markdown: Entity<Markdown>,
-    mut style: MarkdownStyle,
+    style: MarkdownStyle,
     workspace: &WeakEntity<Workspace>,
     code_span_resolver: &AgentCodeSpanResolver,
     cx: &App,
 ) -> MarkdownElement {
-    if AgentSettings::get_global(cx).soft_wrap_code_blocks {
-        style.code_block_overflow_x_scroll = false;
-    }
     let workspace = workspace.clone();
     let worktree_roots = code_span_resolver.worktree_roots(cx);
     let resolver = code_span_resolver.clone();
@@ -4385,7 +4389,7 @@ fn plan_label_markdown_style(
     window: &Window,
     cx: &App,
 ) -> MarkdownStyle {
-    let default_md_style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+    let default_md_style = agent_markdown_style(window, cx);
 
     MarkdownStyle {
         base_text_style: TextStyle {
@@ -13986,6 +13990,24 @@ pub(crate) mod tests {
         );
     }
 
+    fn code_block_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+        cx.debug_bounds("markdown_code_block_0")
+            .expect("code block")
+    }
+
+    fn set_code_block_wrap(enabled: bool, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                let settings = json!({ "agent": { "soft_wrap_code_blocks": enabled } });
+                store
+                    .set_user_settings(&settings.to_string(), cx)
+                    .expect("set code block wrap");
+            });
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+    }
+
     #[gpui::test]
     async fn test_code_block_wrap_setting_and_toggle(cx: &mut TestAppContext) {
         init_test(cx);
@@ -13998,22 +14020,10 @@ pub(crate) mod tests {
             setup_full_size_conversation_and_send(connection, "Show a command", cx).await;
         cx.simulate_resize(size(px(480.), px(600.)));
         cx.run_until_parked();
-        let block = |cx: &mut VisualTestContext| {
-            cx.debug_bounds("markdown_code_block_0")
-                .expect("code block")
-        };
-        let unwrapped_height = block(cx).size.height;
+        let unwrapped_height = code_block_bounds(cx).size.height;
 
-        cx.update(|_, cx| {
-            cx.update_global::<SettingsStore, _>(|store, cx| {
-                store
-                    .set_user_settings(r#"{ "agent": { "soft_wrap_code_blocks": true } }"#, cx)
-                    .expect("wrap code blocks");
-            });
-            cx.refresh_windows();
-        });
-        cx.run_until_parked();
-        let wrapped = block(cx);
+        set_code_block_wrap(true, cx);
+        let wrapped = code_block_bounds(cx);
         assert!(wrapped.size.height > unwrapped_height);
 
         cx.simulate_mouse_move(wrapped.center(), None, gpui::Modifiers::default());
@@ -14025,8 +14035,35 @@ pub(crate) mod tests {
             let button = cx.debug_bounds(icon).expect("wrap toggle");
             cx.simulate_click(button.center(), gpui::Modifiers::default());
             cx.run_until_parked();
-            assert_eq!(block(cx).size.height, height);
+            assert_eq!(code_block_bounds(cx).size.height, height);
         }
+
+        set_code_block_wrap(false, cx);
+        assert_eq!(code_block_bounds(cx).size.height, unwrapped_height);
+    }
+
+    #[gpui::test]
+    async fn test_code_block_wrap_in_plan(cx: &mut TestAppContext) {
+        use agent_client_protocol::v2::schema as acp_v2;
+
+        init_test(cx);
+        let (view, cx) =
+            setup_conversation_view(StubAgentServer::new(StubAgentConnection::new()), cx).await;
+        add_to_workspace_with_size(view.clone(), true, cx);
+        cx.simulate_resize(size(px(480.), px(600.)));
+        let thread = active_thread(&view, cx).read_with(cx, |view, _| view.thread.clone());
+        thread.update(cx, |thread, cx| {
+            let plan = format!("```sh\necho {}\n```", "hello ".repeat(30));
+            thread.upsert_plan_markdown(acp_v2::PlanMarkdown::new("plan", plan), None, cx);
+        });
+        cx.run_until_parked();
+        let summary = cx.debug_bounds("plan_summary").expect("plan summary");
+        cx.simulate_click(summary.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let unwrapped_height = code_block_bounds(cx).size.height;
+
+        set_code_block_wrap(true, cx);
+        assert!(code_block_bounds(cx).size.height > unwrapped_height);
     }
 
     #[gpui::test]

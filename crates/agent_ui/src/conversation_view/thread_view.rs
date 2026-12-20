@@ -5284,7 +5284,7 @@ impl ThreadView {
                 .text_xs()
                 .child(MarkdownElement::new(
                     markdown.clone(),
-                    MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
+                    agent_markdown_style(window, cx),
                 ))
                 .into_any_element(),
         }
@@ -5456,8 +5456,7 @@ impl ThreadView {
                                 )
                             })
                             .when_some(error, |this, error| {
-                                let mut style =
-                                    MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+                                let mut style = agent_markdown_style(window, cx);
                                 style.base_text_style.color = Color::Error.color(cx);
                                 this.child(
                                     div()
@@ -9702,8 +9701,7 @@ impl ThreadView {
             .unwrap_or(&command_source)
             .to_string();
 
-        let mut style =
-            MarkdownStyle::themed(MarkdownFont::Agent, window, cx).with_agent_buffer_font(cx);
+        let mut style = agent_markdown_style(window, cx).with_agent_buffer_font(cx);
         style.container_style.text.font_size = Some(rems_from_px(12_f32).into());
         style.container_style.text.line_height = Some(rems_from_px(17_f32).into());
         style.height_is_multiple_of_line_height = true;
@@ -10307,11 +10305,7 @@ impl ThreadView {
                                             |input| {
                                                 self.render_markdown(
                                                     input,
-                                                    MarkdownStyle::themed(
-                                                        MarkdownFont::Agent,
-                                                        window,
-                                                        cx,
-                                                    ),
+                                                    agent_markdown_style(window, cx),
                                                     cx,
                                                 )
                                             },
@@ -10349,7 +10343,7 @@ impl ThreadView {
                                     div().id(("tool-call-raw-input-markdown", entry_ix)).child(
                                         self.render_markdown(
                                             input,
-                                            MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
+                                            agent_markdown_style(window, cx),
                                             cx,
                                         ),
                                     )
@@ -12007,17 +12001,14 @@ impl ThreadView {
                             this.text_color(cx.theme().colors().text_muted)
                         }
                     })
-                    .child(
-                        self.render_markdown(
-                            tool_call.label.clone(),
-                            MarkdownStyle {
-                                prevent_mouse_interaction: true,
-                                ..MarkdownStyle::themed(MarkdownFont::Agent, window, cx)
-                                    .with_muted_text(cx)
-                            },
-                            cx,
-                        ),
-                    )
+                    .child(self.render_markdown(
+                        tool_call.label.clone(),
+                        MarkdownStyle {
+                            prevent_mouse_interaction: true,
+                            ..agent_markdown_style(window, cx).with_muted_text(cx)
+                        },
+                        cx,
+                    ))
                     .tooltip(Tooltip::text("Go to File"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_tool_call_location(entry_ix, 0, window, cx);
@@ -12028,7 +12019,7 @@ impl ThreadView {
                     .w_full()
                     .child(self.render_markdown(
                         tool_call.label.clone(),
-                        MarkdownStyle::themed(MarkdownFont::Agent, window, cx).with_muted_text(cx),
+                        agent_markdown_style(window, cx).with_muted_text(cx),
                         cx,
                     ))
                     .into_any()
@@ -12307,12 +12298,8 @@ impl ThreadView {
                     cx,
                 )
             } else {
-                self.render_markdown(
-                    markdown.clone(),
-                    MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
-                    cx,
-                )
-                .into_any()
+                self.render_markdown(markdown.clone(), agent_markdown_style(window, cx), cx)
+                    .into_any()
             }
         } else if let Some((resource, _)) = content.embedded_resource() {
             if tool_call.is_some() {
@@ -12496,7 +12483,7 @@ impl ThreadView {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let markdown_style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
+        let markdown_style = agent_markdown_style(window, cx);
         let output = self
             .render_numbered_read_file_output(
                 markdown.clone(),
@@ -13610,8 +13597,7 @@ impl ThreadView {
             markdown
         };
 
-        let markdown_style =
-            MarkdownStyle::themed(MarkdownFont::Agent, window, cx).with_muted_text(cx);
+        let markdown_style = agent_markdown_style(window, cx).with_muted_text(cx);
         let description = self
             .render_markdown(markdown, markdown_style, cx)
             .into_any_element();

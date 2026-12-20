@@ -523,7 +523,7 @@ pub struct Markdown {
     /// reparse, so a single map keeps that bookkeeping in one place.
     mermaid_views: HashMap<usize, MermaidViewState>,
     copied_code_blocks: HashSet<ElementId>,
-    code_block_wrap_overrides: HashMap<usize, bool>,
+    code_block_wrap_overrides: HashSet<usize>,
     code_block_scroll_handles: BTreeMap<usize, ScrollHandle>,
     context_menu_link: Option<SharedString>,
     context_menu_selected_text: Option<SharedString>,
@@ -739,7 +739,7 @@ impl Markdown {
             _mermaid_theme_subscription: theme_subscription,
             mermaid_views: HashMap::default(),
             copied_code_blocks: HashSet::default(),
-            code_block_wrap_overrides: HashMap::default(),
+            code_block_wrap_overrides: HashSet::default(),
             code_block_scroll_handles: BTreeMap::default(),
             context_menu_link: None,
             context_menu_selected_text: None,
@@ -765,10 +765,13 @@ impl Markdown {
     }
 
     fn is_code_block_wrapped(&self, id: usize, wrap_by_default: bool) -> bool {
-        self.code_block_wrap_overrides
-            .get(&id)
-            .copied()
-            .unwrap_or(wrap_by_default)
+        wrap_by_default != self.code_block_wrap_overrides.contains(&id)
+    }
+
+    fn toggle_code_block_wrap(&mut self, id: usize) {
+        if !self.code_block_wrap_overrides.remove(&id) {
+            self.code_block_wrap_overrides.insert(id);
+        }
     }
 
     fn code_block_scroll_handle(
@@ -1035,11 +1038,7 @@ impl Markdown {
     }
 
     pub fn replace(&mut self, source: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let source = source.into();
-        if !self.code_block_wrap_overrides.is_empty() && !source.starts_with(self.source.as_ref()) {
-            self.code_block_wrap_overrides.clear();
-        }
-        self.source = source;
+        self.source = source.into();
         self.parse(cx);
     }
 
@@ -1094,6 +1093,7 @@ impl Markdown {
         if !self.source.is_empty() {
             self.pending_heading_scroll = None;
         }
+        self.source = source;
         self.selection = Selection::default();
         self.autoscroll_request = None;
         self.pending_autoscroll = None;
@@ -1102,7 +1102,7 @@ impl Markdown {
         self.search_highlights = Rc::default();
         self.active_search_highlight = None;
         // Don't clear parsed_markdown here - keep existing content visible until new parse completes
-        self.replace(source, cx);
+        self.parse(cx);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1266,6 +1266,7 @@ impl Markdown {
 
         if self.source.is_empty() {
             self.should_reparse = false;
+            self.code_block_wrap_overrides.clear();
             self.pending_parse.take();
             self.pending_heading_scroll = None;
             self.pending_autoscroll = None;
@@ -1421,6 +1422,19 @@ impl Markdown {
             let (parsed, images_by_source_offset) = parsed.await;
 
             this.update(cx, |this, cx| {
+                let previous = &this.parsed_markdown;
+                if !this.code_block_wrap_overrides.is_empty()
+                    && !parsed.source.starts_with(previous.source.as_ref())
+                {
+                    this.code_block_wrap_overrides = previous
+                        .code_blocks()
+                        .zip(parsed.code_blocks())
+                        .filter_map(|((old_id, old_code), (id, code))| {
+                            (this.code_block_wrap_overrides.contains(&old_id) && old_code == code)
+                                .then_some(id)
+                        })
+                        .collect();
+                }
                 this.parsed_markdown = Arc::new(parsed);
                 this.images_by_source_offset = images_by_source_offset;
                 if this.active_root_block.is_some_and(|block_index| {
@@ -1577,6 +1591,15 @@ pub(crate) struct MarkdownEventIndex(usize);
 pub(crate) type CodeBlockHighlights = HashMap<MarkdownEventIndex, ResolvedHighlights>;
 
 impl ParsedMarkdown {
+    fn code_blocks(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.events.iter().filter_map(|(range, event)| {
+            let MarkdownEvent::Start(MarkdownTag::CodeBlock { .. }) = event else {
+                return None;
+            };
+            Some((range.start, self.source.get(range.clone())?))
+        })
+    }
+
     pub fn source(&self) -> &SharedString {
         &self.source
     }
@@ -3426,9 +3449,14 @@ impl Element for MarkdownElement {
                                     .when(
                                         wrap_button_visibility != WrapButtonVisibility::Hidden,
                                         |this| {
+                                            let is_wrapped =
+                                                self.markdown.read(cx).is_code_block_wrapped(
+                                                    range.start,
+                                                    wrap_by_default,
+                                                );
                                             this.child(render_wrap_code_block_button(
                                                 range.start,
-                                                !scrollable_code_blocks.contains(&range.start),
+                                                is_wrapped,
                                                 self.markdown.clone(),
                                             ))
                                         },
@@ -3821,7 +3849,7 @@ fn render_wrap_code_block_button(
         .tooltip(Tooltip::text(tooltip))
         .on_click(move |_event, _window, cx| {
             markdown.update(cx, |markdown, cx| {
-                markdown.code_block_wrap_overrides.insert(id, !is_wrapped);
+                markdown.toggle_code_block_wrap(id);
                 cx.notify();
             });
         })
@@ -6008,22 +6036,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn test_code_block_wrap_survives_edits_outside_the_block(cx: &mut TestAppContext) {
+        let first = "```sh\ngit status\n```\n\n";
+        let second = "```sh\ngit diff\n```";
+        let markdown = cx
+            .new(|cx| Markdown::new(format!("{first}{second}\n\nRunning").into(), None, None, cx));
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
+            markdown.toggle_code_block_wrap(0);
+            markdown.toggle_code_block_wrap(first.len());
+            markdown.reset(format!("{first}{second}\n\nDone").into(), cx);
+        });
+        cx.run_until_parked();
+        let changed = "```sh\ngit log\n```\n\n";
+        markdown.update(cx, |markdown, cx| {
+            assert!(markdown.is_code_block_wrapped(0, false));
+            assert!(markdown.is_code_block_wrapped(first.len(), false));
+            markdown.replace(format!("{changed}{second}"), cx);
+        });
+        cx.run_until_parked();
+        markdown.read_with(cx, |markdown, _| {
+            assert!(!markdown.is_code_block_wrapped(0, false));
+            assert!(markdown.is_code_block_wrapped(changed.len(), false));
+        });
+    }
+
+    #[gpui::test]
     fn test_code_block_wrap_on_text_updates(cx: &mut TestAppContext) {
         let markdown = cx.new(|cx| Markdown::new("```rust\nlet value".into(), None, None, cx));
+        cx.run_until_parked();
         markdown.update(cx, |markdown, cx| {
-            markdown.code_block_wrap_overrides.insert(0, false);
+            markdown.toggle_code_block_wrap(0);
             markdown.append(" = 1;\n```", cx);
+        });
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
             assert!(markdown.code_block_scroll_handle(0, true).is_some());
             markdown.replace("```rust\nlet value = 1;\n```\n\nMore text", cx);
+        });
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
             assert!(markdown.code_block_scroll_handle(0, true).is_some());
-
             markdown.reset("One moment".into(), cx);
+        });
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
             markdown.reset("```sh\ngit status\n```".into(), cx);
+        });
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, _| {
             assert!(markdown.code_block_scroll_handle(0, true).is_none());
-
-            markdown.code_block_wrap_overrides.insert(0, true);
-            markdown.replace("```sh\ngit diff\n```", cx);
-            assert!(markdown.code_block_scroll_handle(0, false).is_some());
         });
     }
 
