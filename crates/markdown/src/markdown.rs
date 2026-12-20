@@ -764,19 +764,17 @@ impl Markdown {
         )
     }
 
-    fn is_code_block_wrapped(&self, id: usize, wrap_by_default: bool) -> bool {
-        self.code_block_wrap_overrides
-            .get(&id)
-            .copied()
-            .unwrap_or(wrap_by_default)
-    }
-
     fn code_block_scroll_handle(
         &mut self,
         id: usize,
         wrap_by_default: bool,
     ) -> Option<ScrollHandle> {
-        (!self.is_code_block_wrapped(id, wrap_by_default)).then(|| {
+        let wrapped = self
+            .code_block_wrap_overrides
+            .get(&id)
+            .copied()
+            .unwrap_or(wrap_by_default);
+        (!wrapped).then(|| {
             self.code_block_scroll_handles
                 .entry(id)
                 .or_insert_with(ScrollHandle::new)
@@ -1035,7 +1033,11 @@ impl Markdown {
     }
 
     pub fn replace(&mut self, source: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.source = source.into();
+        let source = source.into();
+        if !self.code_block_wrap_overrides.is_empty() && !source.starts_with(self.source.as_ref()) {
+            self.code_block_wrap_overrides.clear();
+        }
+        self.source = source;
         self.parse(cx);
     }
 
@@ -1090,7 +1092,6 @@ impl Markdown {
         if !self.source.is_empty() {
             self.pending_heading_scroll = None;
         }
-        self.source = source;
         self.selection = Selection::default();
         self.autoscroll_request = None;
         self.pending_autoscroll = None;
@@ -1099,7 +1100,7 @@ impl Markdown {
         self.search_highlights = Rc::default();
         self.active_search_highlight = None;
         // Don't clear parsed_markdown here - keep existing content visible until new parse completes
-        self.parse(cx);
+        self.replace(source, cx);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -6005,57 +6006,23 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_code_block_wrap_button_overrides_both_defaults(cx: &mut TestAppContext) {
-        struct WrapButtonTestView {
-            markdown: Entity<Markdown>,
-            scroll_by_default: bool,
-        }
+    fn test_code_block_wrap_on_text_updates(cx: &mut TestAppContext) {
+        let markdown = cx.new(|cx| Markdown::new("```rust\nlet value".into(), None, None, cx));
+        markdown.update(cx, |markdown, cx| {
+            markdown.code_block_wrap_overrides.insert(0, false);
+            markdown.append(" = 1;\n```", cx);
+            assert!(markdown.code_block_scroll_handle(0, true).is_some());
+            markdown.replace("```rust\nlet value = 1;\n```\n\nMore text", cx);
+            assert!(markdown.code_block_scroll_handle(0, true).is_some());
 
-        impl Render for WrapButtonTestView {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                let style = MarkdownStyle {
-                    code_block_overflow_x_scroll: self.scroll_by_default,
-                    ..MarkdownStyle::default()
-                };
-                div().size_full().child(
-                    MarkdownElement::new(self.markdown.clone(), style).code_block_renderer(
-                        CodeBlockRenderer::Default {
-                            copy_button_visibility: CopyButtonVisibility::Hidden,
-                            wrap_button_visibility: WrapButtonVisibility::AlwaysVisible,
-                            border: false,
-                        },
-                    ),
-                )
-            }
-        }
+            markdown.reset("One moment".into(), cx);
+            markdown.reset("```sh\ngit status\n```".into(), cx);
+            assert!(markdown.code_block_scroll_handle(0, true).is_none());
 
-        ensure_theme_initialized(cx);
-        for scroll_by_default in [false, true] {
-            let markdown =
-                cx.new(|cx| Markdown::new("```rust\nlet value = 1;\n```".into(), None, None, cx));
-            let (_, window) = cx.add_window_view(|_, _| WrapButtonTestView {
-                markdown: markdown.clone(),
-                scroll_by_default,
-            });
-            let has_scroll_handle =
-                |markdown: &Markdown, _: &App| markdown.code_block_scroll_handles.contains_key(&0);
-            for scroll in [scroll_by_default, !scroll_by_default] {
-                window.run_until_parked();
-                assert_eq!(markdown.read_with(window, has_scroll_handle), scroll);
-                let icon = if scroll {
-                    "ICON-TextWrap"
-                } else {
-                    "ICON-TextUnwrap"
-                };
-                let button = window.debug_bounds(icon).expect("wrap toggle");
-                window.simulate_click(button.center(), Modifiers::default());
-            }
-            window.run_until_parked();
-            assert_eq!(
-                markdown.read_with(window, has_scroll_handle),
-                scroll_by_default
-            );
-        }
+            markdown.code_block_wrap_overrides.insert(0, true);
+            markdown.replace("```sh\ngit diff\n```", cx);
+            assert!(markdown.code_block_scroll_handle(0, false).is_some());
+        });
     }
 
     #[gpui::test]

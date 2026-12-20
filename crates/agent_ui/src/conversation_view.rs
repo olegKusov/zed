@@ -13987,6 +13987,49 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    async fn test_code_block_wrap_setting_and_toggle(cx: &mut TestAppContext) {
+        init_test(cx);
+        let connection = StubAgentConnection::new();
+        let response = format!("```sh\necho {}\n```", "hello ".repeat(30));
+        connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
+            acp_v1::ContentChunk::new(response.into()),
+        )]);
+        let (_view, cx) =
+            setup_full_size_conversation_and_send(connection, "Show a command", cx).await;
+        cx.simulate_resize(size(px(480.), px(600.)));
+        cx.run_until_parked();
+        let block = |cx: &mut VisualTestContext| {
+            cx.debug_bounds("markdown_code_block_0")
+                .expect("code block")
+        };
+        let unwrapped_height = block(cx).size.height;
+
+        cx.update(|_, cx| {
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store
+                    .set_user_settings(r#"{ "agent": { "soft_wrap_code_blocks": true } }"#, cx)
+                    .expect("wrap code blocks");
+            });
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+        let wrapped = block(cx);
+        assert!(wrapped.size.height > unwrapped_height);
+
+        cx.simulate_mouse_move(wrapped.center(), None, gpui::Modifiers::default());
+        cx.run_until_parked();
+        for (icon, height) in [
+            ("ICON-TextUnwrap", unwrapped_height),
+            ("ICON-TextWrap", wrapped.size.height),
+        ] {
+            let button = cx.debug_bounds(icon).expect("wrap toggle");
+            cx.simulate_click(button.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(block(cx).size.height, height);
+        }
+    }
+
+    #[gpui::test]
     async fn test_thinking_preview_copies_selected_content(cx: &mut TestAppContext) {
         init_test(cx);
         cx.update(|cx| {
