@@ -9475,8 +9475,8 @@ fn ai_page(cx: &App) -> SettingsPage {
                 files: USER,
             }),
             SettingsPageItem::SettingItem(SettingItem {
-                title: "Soft Wrap Code Blocks",
-                description: "Wrap code blocks by default.",
+                title: "Wrap Code Blocks",
+                description: "Fit long lines to the panel width.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("agent.soft_wrap_code_blocks"),
