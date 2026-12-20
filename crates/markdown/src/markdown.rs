@@ -764,17 +764,19 @@ impl Markdown {
         )
     }
 
+    fn is_code_block_wrapped(&self, id: usize, wrap_by_default: bool) -> bool {
+        self.code_block_wrap_overrides
+            .get(&id)
+            .copied()
+            .unwrap_or(wrap_by_default)
+    }
+
     fn code_block_scroll_handle(
         &mut self,
         id: usize,
         wrap_by_default: bool,
     ) -> Option<ScrollHandle> {
-        let wrapped = self
-            .code_block_wrap_overrides
-            .get(&id)
-            .copied()
-            .unwrap_or(wrap_by_default);
-        (!wrapped).then(|| {
+        (!self.is_code_block_wrapped(id, wrap_by_default)).then(|| {
             self.code_block_scroll_handles
                 .entry(id)
                 .or_insert_with(ScrollHandle::new)
