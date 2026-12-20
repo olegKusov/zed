@@ -9476,7 +9476,7 @@ fn ai_page(cx: &App) -> SettingsPage {
             }),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Soft Wrap Code Blocks",
-                description: "Wrap long lines in agent panel code blocks by default. You can still toggle wrapping for each block.",
+                description: "Wrap code blocks by default.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("agent.soft_wrap_code_blocks"),
