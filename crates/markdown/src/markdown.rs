@@ -21,7 +21,7 @@ use theme_settings::ThemeSettings;
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 use std::ops::Range;
 use std::path::Path;
@@ -1426,14 +1426,19 @@ impl Markdown {
                 if !this.code_block_wrap_overrides.is_empty()
                     && !parsed.source.starts_with(previous.source.as_ref())
                 {
-                    this.code_block_wrap_overrides = previous
-                        .code_blocks()
-                        .zip(parsed.code_blocks())
-                        .filter_map(|((old_id, old_code), (id, code))| {
-                            (this.code_block_wrap_overrides.contains(&old_id) && old_code == code)
-                                .then_some(id)
-                        })
-                        .collect();
+                    let mut toggles = HashMap::<_, VecDeque<bool>>::default();
+                    for (id, code) in previous.code_blocks() {
+                        toggles
+                            .entry(code)
+                            .or_default()
+                            .push_back(this.code_block_wrap_overrides.contains(&id));
+                    }
+                    this.code_block_wrap_overrides.clear();
+                    for (id, code) in parsed.code_blocks() {
+                        if toggles.get_mut(code).and_then(VecDeque::pop_front) == Some(true) {
+                            this.code_block_wrap_overrides.insert(id);
+                        }
+                    }
                 }
                 this.parsed_markdown = Arc::new(parsed);
                 this.images_by_source_offset = images_by_source_offset;
@@ -6033,6 +6038,47 @@ mod tests {
             filter_non_rendered_matches(vec![58..65, 1..9, 30..37], &non_rendered_ranges),
             vec![58..65, 1..9]
         );
+    }
+
+    #[gpui::test]
+    fn test_code_block_wrap_reorder(cx: &mut TestAppContext) {
+        let first = "```sh\ngit status\n```";
+        let second = "```sh\ngit diff\n```";
+        let markdown =
+            cx.new(|cx| Markdown::new(format!("{first}\n\n{second}").into(), None, None, cx));
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
+            markdown.toggle_code_block_wrap(0);
+            markdown.replace(format!("{second}\n\n{first}"), cx);
+        });
+        cx.run_until_parked();
+        markdown.read_with(cx, |markdown, _| {
+            assert!(!markdown.is_code_block_wrapped(0, false));
+            assert!(markdown.is_code_block_wrapped(second.len() + 2, false));
+        });
+    }
+
+    #[gpui::test]
+    fn test_code_block_wrap_duplicate(cx: &mut TestAppContext) {
+        let block = "```sh\ngit status\n```";
+        let markdown = cx.new(|cx| {
+            Markdown::new(
+                format!("{block}\n\n{block}\n\nRunning").into(),
+                None,
+                None,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        markdown.update(cx, |markdown, cx| {
+            markdown.toggle_code_block_wrap(block.len() + 2);
+            markdown.replace(format!("{block}\n\n{block}\n\nDone"), cx);
+        });
+        cx.run_until_parked();
+        markdown.read_with(cx, |markdown, _| {
+            assert!(!markdown.is_code_block_wrapped(0, false));
+            assert!(markdown.is_code_block_wrapped(block.len() + 2, false));
+        });
     }
 
     #[gpui::test]

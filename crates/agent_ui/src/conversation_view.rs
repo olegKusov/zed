@@ -2993,7 +2993,7 @@ impl ConversationView {
                             this.children(description.map(|desc| {
                                 self.render_markdown(
                                     desc.clone(),
-                                    agent_markdown_style(window, cx),
+                                    MarkdownStyle::themed(MarkdownFont::Agent, window, cx),
                                     cx,
                                 )
                             }))
@@ -4169,11 +4169,17 @@ impl Render for ConversationView {
     }
 }
 
-fn agent_markdown_style(window: &Window, cx: &App) -> MarkdownStyle {
-    MarkdownStyle {
-        code_block_overflow_x_scroll: !AgentSettings::get_global(cx).soft_wrap_code_blocks,
-        ..MarkdownStyle::themed(MarkdownFont::Agent, window, cx)
-    }
+fn agent_markdown_element(
+    markdown: Entity<Markdown>,
+    style: MarkdownStyle,
+    cx: &App,
+) -> MarkdownElement {
+    let style = MarkdownStyle {
+        code_block_overflow_x_scroll: style.code_block_overflow_x_scroll
+            && !AgentSettings::get_global(cx).soft_wrap_code_blocks,
+        ..style
+    };
+    MarkdownElement::new(markdown, style)
 }
 
 fn render_agent_markdown(
@@ -4186,7 +4192,7 @@ fn render_agent_markdown(
     let workspace = workspace.clone();
     let worktree_roots = code_span_resolver.worktree_roots(cx);
     let resolver = code_span_resolver.clone();
-    MarkdownElement::new(markdown, style)
+    agent_markdown_element(markdown, style, cx)
         .code_block_renderer(markdown::CodeBlockRenderer::Default {
             copy_button_visibility: markdown::CopyButtonVisibility::VisibleOnHover,
             wrap_button_visibility: markdown::WrapButtonVisibility::VisibleOnHover,
@@ -4389,7 +4395,7 @@ fn plan_label_markdown_style(
     window: &Window,
     cx: &App,
 ) -> MarkdownStyle {
-    let default_md_style = agent_markdown_style(window, cx);
+    let default_md_style = MarkdownStyle::themed(MarkdownFont::Agent, window, cx);
 
     MarkdownStyle {
         base_text_style: TextStyle {
@@ -14008,18 +14014,84 @@ pub(crate) mod tests {
         cx.run_until_parked();
     }
 
-    #[gpui::test]
-    async fn test_code_block_wrap_setting_and_toggle(cx: &mut TestAppContext) {
-        init_test(cx);
+    async fn setup_code_block_chat(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ConversationView>, &mut VisualTestContext) {
         let connection = StubAgentConnection::new();
         let response = format!("```sh\necho {}\n```", "hello ".repeat(30));
         connection.set_next_prompt_updates(vec![acp_v1::SessionUpdate::AgentMessageChunk(
             acp_v1::ContentChunk::new(response.into()),
         )]);
-        let (_view, cx) =
+        let (view, cx) =
             setup_full_size_conversation_and_send(connection, "Show a command", cx).await;
         cx.simulate_resize(size(px(480.), px(600.)));
         cx.run_until_parked();
+        (view, cx)
+    }
+
+    #[gpui::test]
+    async fn test_code_block_wrap_from_settings_window(cx: &mut TestAppContext) {
+        init_test(cx);
+        cx.update(|cx| {
+            language_model::init(cx);
+            settings_ui::init(cx);
+        });
+        let (view, cx) = setup_code_block_chat(cx).await;
+        let unwrapped_height = code_block_bounds(cx).size.height;
+
+        let app_state = view.read_with(cx, |view, cx| {
+            view.workspace
+                .upgrade()
+                .expect("workspace")
+                .read(cx)
+                .app_state()
+                .clone()
+        });
+        let fs = app_state.fs.clone();
+        fs.atomic_write(paths::settings_file().clone(), "{}".into())
+            .await
+            .expect("write settings");
+        cx.update(|_, cx| {
+            workspace::AppState::set_global(app_state, cx);
+            <dyn Fs>::set_global(fs.clone(), cx);
+            cx.update_global::<SettingsStore, _>(|store, cx| {
+                store.watch_settings_files(fs.clone(), cx, |_, _, _| {});
+            });
+        });
+        cx.dispatch_action(zed_actions::OpenSettingsAt {
+            path: "agent.soft_wrap_code_blocks".into(),
+            target: None,
+        });
+        cx.run_until_parked();
+        let window = cx
+            .windows()
+            .into_iter()
+            .find(|window| window.downcast::<settings_ui::SettingsWindow>().is_some())
+            .expect("settings window");
+        let mut settings = VisualTestContext::from_window(window, cx);
+        for enabled in [true, false] {
+            let switch = settings
+                .debug_bounds("SWITCH-Wrap Code Blocks")
+                .expect("wrap switch");
+            settings.simulate_click(switch.center(), gpui::Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(
+                saved_agent_settings(&fs).await["soft_wrap_code_blocks"],
+                enabled
+            );
+            let height = code_block_bounds(cx).size.height;
+            if enabled {
+                assert!(height > unwrapped_height);
+            } else {
+                assert_eq!(height, unwrapped_height);
+            }
+        }
+    }
+
+    #[gpui::test]
+    async fn test_code_block_wrap_setting_and_toggle(cx: &mut TestAppContext) {
+        init_test(cx);
+        let (_view, cx) = setup_code_block_chat(cx).await;
         let unwrapped_height = code_block_bounds(cx).size.height;
 
         set_code_block_wrap(true, cx);

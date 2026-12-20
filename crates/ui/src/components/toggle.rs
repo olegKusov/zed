@@ -482,7 +482,10 @@ impl RenderOnce for Switch {
         let switch = div()
             .id((self.id.clone(), "switch"))
             .role(Role::Switch)
-            .when_some(aria_label, |this, label| this.aria_label(label))
+            .when_some(aria_label, |this, label| {
+                this.debug_selector(|| format!("SWITCH-{label}"))
+                    .aria_label(label)
+            })
             .when_some(aria_keyshortcuts, |this, keyshortcuts| {
                 this.aria_keyshortcuts(keyshortcuts)
             })

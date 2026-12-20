@@ -134,6 +134,7 @@ remote_connection = { workspace = true, features = ["test-support"] }
 
 search = { workspace = true, features = ["test-support"] }
 semver.workspace = true
+settings_ui.workspace = true
 shlex.workspace = true
 tempfile.workspace = true
 vim.workspace = true
